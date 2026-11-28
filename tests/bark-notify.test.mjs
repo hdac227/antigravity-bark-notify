@@ -350,8 +350,13 @@ test('a refused proxy connection falls back to a direct fetch', async () => {
     NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(preload),
   };
   const count = requests.length;
-  assert.deepEqual(await run(undefined, { env, cli: ['--test'] }),
-    { code: 0, stdout: '{"ok":true}\n', stderr: '' });
+  const result = await run(undefined, { env, cli: ['--test'] });
+  assert.equal(result.code, 0);
+  assert.equal(result.stdout, '{"ok":true}\n');
+  // Node 22 emits an experimental warning when NODE_USE_ENV_PROXY=1 initializes undici's EnvHttpProxyAgent.
+  const unexpectedStderr = result.stderr
+    .replace(/^\(node:\d+\) \[UNDICI-EHPA\] Warning: EnvHttpProxyAgent is experimental[^\n]*\n(?:\(Use `node --trace-warnings \.\.\.`[^\n]*\n)?/, '');
+  assert.equal(unexpectedStderr, '');
   assert.equal(requests.length, count + 1);
   assert.equal(requests.at(-1).url, '/' + encodeURIComponent(deviceKey));
 });

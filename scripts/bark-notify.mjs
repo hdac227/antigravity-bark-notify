@@ -603,6 +603,7 @@ export async function send(config, { title, body, level }) {
     return await requestWithProxy(target, config.proxy, options, response => pushResponse(response.statusCode), async () => {
       // The hook handles proxy selection itself, including when Node's env proxy is enabled.
       process.env.no_proxy = '*';
+      process.env.NO_PROXY = '*';
       const response = await fetch(url, options);
       await response.body?.cancel();
       return response.ok ? { ok: true } : pushResponse(response.status);
