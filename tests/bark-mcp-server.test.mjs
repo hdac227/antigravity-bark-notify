@@ -84,6 +84,7 @@ before(async () => {
     if (/^(BARK_|PLUGIN_DATA$|HTTPS?_PROXY$|NODE_USE_ENV_PROXY$)/i.test(key)) delete childEnv[key];
   }
   childEnv.BARK_CONFIG_PATH = configPath;
+  childEnv.BARK_STATE_DIR = join(tempDir, 'pending');
 
   child = spawn(process.execPath, [join(tempDir, 'scripts', 'bark-mcp-server.mjs')], {
     cwd: tempDir,
@@ -123,7 +124,7 @@ test('initialize, ping, notification handling, and JSON-RPC errors', async () =>
   assert.equal(init.result.protocolVersion, '2025-11-25');
   assert.deepEqual(init.result.capabilities, { tools: {}, resources: {} });
   assert.equal(init.result.serverInfo.name, 'bark-notify');
-  assert.equal(init.result.serverInfo.version, '1.2.0');
+  assert.equal(init.result.serverInfo.version, '1.3.0');
 
   // Notifications must not emit a response.
   sendRaw(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
@@ -161,6 +162,12 @@ test('resources/list and resources/read serve a self-contained MCP App HTML docu
   assert.match(html, /<script>/i);
   assert.match(html, /Bark Notification Settings/);
   assert.match(html, /Bark 通知设置/);
+  assert.match(html, /name="notifyOnPermissionWait" type="checkbox"/);
+  assert.match(html, /name="notifyOnCommandApproval" type="checkbox"/);
+  assert.match(html, /name="permissionWaitMs" type="number" min="500" max="30000" step="100" required/);
+  assert.match(html, /文件权限审批监听/);
+  assert.match(html, /终端命令审批监听/);
+  assert.match(html, /审批判定延迟（毫秒）/);
   assert.doesNotMatch(html, /<script[^>]+src=/i);
   assert.doesNotMatch(html, /<link[^>]+href=/i);
 
@@ -199,9 +206,14 @@ test('bark_app_save_config, bark_app_get_config, and open_bark_settings keep sec
   const secretProxy = 'http://alice:proxySecretPass@127.0.0.1:8080';
 
   const initial = await rpc('tools/call', { name: 'bark_app_get_config', arguments: {} });
+  assert.equal(initial.result.structuredContent.version, '1.3.0');
   assert.equal(initial.result.structuredContent.configSource, 'environment');
   assert.equal(initial.result.structuredContent.savePath, configPath);
   assert.equal(initial.result.structuredContent.defaultIcon, 'https://antigravity.google/apple-touch-icon.png');
+  const approvalSettings = { notifyOnPermissionWait: false, notifyOnCommandApproval: true, permissionWaitMs: 1234 };
+  assert.equal(initial.result.structuredContent.config.notifyOnPermissionWait, true);
+  assert.equal(initial.result.structuredContent.config.notifyOnCommandApproval, false);
+  assert.equal(initial.result.structuredContent.config.permissionWaitMs, 4000);
 
   const saved = await rpc('tools/call', {
     name: 'bark_app_save_config',
@@ -216,6 +228,7 @@ test('bark_app_save_config, bark_app_get_config, and open_bark_settings keep sec
         icon: `${mockOrigin}/icon.png`,
         ttl: 300,
         notifyOnUserCancel: true,
+        ...approvalSettings,
         includeReplySummary: true,
         includeElapsed: true,
         timeoutMs: 3000,
@@ -231,6 +244,12 @@ test('bark_app_save_config, bark_app_get_config, and open_bark_settings keep sec
   assert.equal(onDisk.deviceKey, secretKey);
   assert.equal(onDisk.language, 'en');
   assert.equal(onDisk.group, '测试面板');
+  const loaded = await rpc('tools/call', { name: 'bark_app_get_config', arguments: {} });
+  for (const [name, value] of Object.entries(approvalSettings)) {
+    assert.equal(onDisk[name], value);
+    assert.equal(saved.result.structuredContent.config[name], value);
+    assert.equal(loaded.result.structuredContent.config[name], value);
+  }
 
   const invalid = await rpc('tools/call', {
     name: 'bark_app_save_config',
@@ -245,7 +264,7 @@ test('bark_app_save_config, bark_app_get_config, and open_bark_settings keep sec
   const serialized = JSON.stringify(openRes);
   assert.equal(openRes.result.content[0].text, 'Bark notification settings opened.');
   assert.deepEqual(openRes.result.structuredContent, {
-    version: '1.2.0',
+    version: '1.3.0',
     enabled: true,
     configured: true,
     encryptionEnabled: true,

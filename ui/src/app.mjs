@@ -1,6 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Bark Settings', version: '1.2.0' });
+const app = new App({ name: 'Bark Settings', version: '1.3.0' });
 const byId = id => document.getElementById(id);
 const form = byId('settings');
 const controls = byId('controls');
@@ -13,9 +13,10 @@ const key = field('encryptionKey');
 const algorithm = field('algorithm');
 const languageField = field('language');
 const encoder = new TextEncoder();
-const booleans = ['enabled', 'includeReplySummary', 'includeElapsed', 'notifyOnUserCancel'];
+const booleans = ['enabled', 'includeReplySummary', 'includeElapsed', 'notifyOnUserCancel',
+  'notifyOnPermissionWait', 'notifyOnCommandApproval'];
 const strings = ['language', 'server', 'deviceKey', 'group', 'proxy', 'icon'];
-const numbers = ['ttl', 'timeoutMs'];
+const numbers = ['ttl', 'timeoutMs', 'permissionWaitMs'];
 
 const messages = {
   zh: {
@@ -44,6 +45,10 @@ const messages = {
     replySummary: '回复摘要',
     elapsedTime: '本轮耗时',
     notifyCancel: '用户取消通知',
+    notifyOnPermissionWait: '文件权限审批监听',
+    notifyOnCommandApproval: '终端命令审批监听',
+    permissionWaitMs: '审批判定延迟（毫秒）',
+    permissionHint: '从 PreToolUse 开始计时，延迟结束前收到 PostToolUse 就取消提醒。开启命令监听后，长时间运行的命令偶尔会误报。',
     encryptionTitle: '端到端加密',
     enableEncryption: '启用加密',
     encryptionEnvHint: '当前由环境变量 BARK_ENCRYPT_KEY 启用。清除该变量后，关闭此开关才会停用加密。',
@@ -128,6 +133,10 @@ const messages = {
     replySummary: 'Reply summary',
     elapsedTime: 'Turn elapsed time',
     notifyCancel: 'Notify on user cancel',
+    notifyOnPermissionWait: 'File permission approval monitor',
+    notifyOnCommandApproval: 'Command approval monitor',
+    permissionWaitMs: 'Approval wait delay (ms)',
+    permissionHint: 'The timer starts at PreToolUse. If PostToolUse arrives before the delay expires, the alert is canceled. Long-running commands can occasionally trigger false alerts when command monitoring is enabled.',
     encryptionTitle: 'End-to-End Encryption',
     enableEncryption: 'Enable encryption',
     encryptionEnvHint: 'Currently enabled via BARK_ENCRYPT_KEY. Unset that variable to disable encryption.',
@@ -410,7 +419,14 @@ byId('copy-key').addEventListener('click', async () => {
 });
 
 async function runAction(save) {
-  if (!ready || controls.disabled || !form.reportValidity()) return;
+  if (!ready || controls.disabled) return;
+  // Keep the 100 ms spinner increment while accepting any valid integer from a config file.
+  const delayField = field('permissionWaitMs');
+  const step = delayField.step;
+  delayField.step = '1';
+  const valid = form.reportValidity();
+  delayField.step = step;
+  if (!valid) return;
   const config = draft();
   const msg = t();
   controls.disabled = true;

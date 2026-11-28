@@ -8,7 +8,7 @@
 </head>
 <body>
   <main>
-    <form id="settings" autocomplete="off">
+    <form id="settings" autocomplete="off" novalidate>
       <fieldset id="controls" disabled>
         <header class="page-header">
           <div class="header-row">
@@ -72,6 +72,10 @@
               <label class="switch"><span data-i18n="replySummary">Reply summary</span><input name="includeReplySummary" type="checkbox" role="switch"></label>
               <label class="switch"><span data-i18n="elapsedTime">Turn elapsed time</span><input name="includeElapsed" type="checkbox" role="switch"></label>
               <label class="switch"><span data-i18n="notifyCancel">Notify on user cancel</span><input name="notifyOnUserCancel" type="checkbox" role="switch"></label>
+              <label class="switch"><span data-i18n="notifyOnPermissionWait">File permission approval monitor</span><input name="notifyOnPermissionWait" type="checkbox" role="switch"></label>
+              <label class="switch"><span data-i18n="notifyOnCommandApproval">Command approval monitor</span><input name="notifyOnCommandApproval" type="checkbox" role="switch"></label>
+              <label class="field"><span data-i18n="permissionWaitMs">Approval wait delay (ms)</span><input name="permissionWaitMs" type="number" min="500" max="30000" step="100" required aria-describedby="permission-hint"></label>
+              <p id="permission-hint" class="hint" data-i18n="permissionHint">The timer starts at PreToolUse. If PostToolUse arrives before the delay expires, the alert is canceled. Long-running commands can occasionally trigger false alerts when command monitoring is enabled.</p>
             </section>
 
             <section class="card" aria-labelledby="encryption-title">

@@ -2,7 +2,7 @@
 
 > **语言 / Language**：**简体中文** | [English](README.en.md)
 
-通过 Bark 在 iPhone 上接收 Antigravity 的提问、方案审批、任务完成和中断通知。v1.2.0 新增 **Antigravity 原生设置界面（MCP App）**、**Antigravity 通知图标** 与 **中英双语支持（界面与推送通知均支持自动跟随系统或手动切换）**，同时支持本轮回复摘要、耗时和 Bark 端到端加密。需要 Node.js 22 或更高版本，运行时零外部依赖（仅使用 Node.js 标准库）。
+通过 Bark 在 iPhone 上接收 Antigravity 的提问、方案审批、疑似权限审批等待、任务完成和中断通知。v1.3.0 新增**文件权限审批监听**和**可选的终端命令审批监听**，可在 Antigravity 原生双语设置界面中调整。插件也支持自定义通知图标、本轮回复摘要、耗时和 Bark 端到端加密。需要 Node.js 22 或更高版本，运行时零外部依赖。
 
 ## 通知触发条件
 
@@ -10,6 +10,8 @@
 | --- | --- | --- |
 | `PreToolUse` | `ask_question` | 第一条提问 |
 | `PreToolUse` | `write_file` / `edit_file` 且 `ArtifactMetadata.RequestFeedback` 为 `true` | 方案摘要，缺省时显示文件名 |
+| `PreToolUse` → `PostToolUse` | 写入、编辑，或读取工作区与产物目录之外的文件，超过设定延迟 | 文件操作和简短路径 |
+| `PreToolUse` → `PostToolUse` | 已开启命令审批监听，且终端命令超过设定延迟 | 命令摘要或命令行 |
 | `Stop` | `NO_TOOL_CALL` / `model_stop` | 本轮回复摘要，缺省时显示最后一次用户输入。`fullyIdle: false` 时附带后台任务提示 |
 | `Stop` | `ERROR` / `error` | 错误详情 |
 | `Stop` | `MAX_INVOCATIONS`、`MAX_FORCED_INVOCATIONS`、`MAX_TOKEN_BUDGET_EXCEEDED`、`max_steps_exceeded` | 触发的上限和最后一次用户输入 |
@@ -33,7 +35,7 @@ agy plugin install .
 agy plugin list
 ~~~
 
-加载完成后，可以直接打开 **Antigravity 原生设置界面** 填写 `deviceKey`、图标和加密设置；也可以按下方手动文件方式配置。升级时完全兼容 v1.0.0 / v1.1.0 现有配置。
+加载完成后，可以直接打开 **Antigravity 原生设置界面**填写 `deviceKey`、图标和加密设置，也可以按下方步骤手动配置。升级时，现有配置会自动采用新增设置的默认值。
 
 ## 原生设置界面（MCP App）
 
@@ -90,6 +92,9 @@ chmod 600 "$BARK_CONFIG_PATH"
 | `icon` | `https://antigravity.google/apple-touch-icon.png` | 通知图标 HTTPS/HTTP PNG 或 JPG 地址；设为 `""` 可关闭图标 | `BARK_ICON` |
 | `ttl` | `600` | 推送有效期，单位为秒，接受非负整数 | `BARK_TTL` |
 | `notifyOnUserCancel` | `false` | 推送用户主动取消事件 | — |
+| `notifyOnPermissionWait` | `true` | 监听写入、编辑，以及工作区和产物目录之外的读取 | — |
+| `notifyOnCommandApproval` | `false` | 监听终端命令审批 | — |
+| `permissionWaitMs` | `4000` | 审批判定延迟，接受 `500` 至 `30000` 的整数（毫秒） | — |
 | `includeReplySummary` | `true` | 完成通知显示本轮回复摘要 | — |
 | `includeElapsed` | `true` | 在项目名后附加本轮耗时，例如 `demo · 2m15s` | — |
 | `timeoutMs` | `4000` | 单次推送总超时，单位为毫秒，上限 `6000` | — |
@@ -99,6 +104,12 @@ chmod 600 "$BARK_CONFIG_PATH"
 | `encryption.iv` | `""` | 留空时每次推送生成新的随机 ASCII IV | `BARK_ENCRYPT_IV` |
 
 文件中显式启用的 `encryption` 优先。若文件没有启用加密，设置了 `BARK_ENCRYPT_KEY` 仍会启用环境变量中的加密配置，此时设备和传输配置继续来自文件。代理连接失败时，脚本用剩余的超时预算尝试直连。`localhost`、`127.0.0.1` 和 `::1` 始终直连。
+
+### 权限审批监听
+
+在 **Bark Settings → 通知内容**中，可设置**文件权限审批监听**、**终端命令审批监听**和**审批判定延迟（毫秒）**。`PreToolUse` 启动独立的后台计时，`PostToolUse` 取消对应工具的计时，`Stop` 清除当前对话的待处理计时。工作区内受保护的文件也可能弹出审批，因此写入和编辑同样受监听。请求方案反馈时，仍立即推送方案审批通知，并跳过计时。
+
+工具在延迟结束时仍未完成，就会触发提醒。长时间运行的终端命令偶尔会误报。若 `WaitMsBeforeAsync` 大于零，先用该值加 `2500` 毫秒并限制在 `15000` 毫秒以内，再与配置延迟取较大值。
 
 ### 关于通知图标
 
@@ -140,7 +151,8 @@ npm run build:ui
 ## Hook 边界与安全
 
 - `Stop` 只读取 JSONL 文件尾部最多 128 KiB，跳过可能被截断的首行和坏行。回复摘要优先采用本轮最后一条有正文的模型回复，清理常见 Markdown 并按通知长度截断。耗时从最近一条有合法时间戳的用户输入算起，超过 24 小时或为负数时省略。
-- `PreToolUse` 输出 `{"decision":"allow"}`，`Stop` 输出 `{}`。配置或网络故障仍保留这些 Hook 响应。插件处理工具发出的提问与方案反馈请求。Antigravity 的公开 Hook 事件列表没有独立的终端审批 `PermissionRequest`。 [Antigravity Hook 文档](https://antigravity.google/docs/hooks)
+- `PreToolUse` 输出 `{"decision":"allow"}`，`PostToolUse` 和 `Stop` 输出 `{}`。配置或网络故障时也会返回这些响应。 [Antigravity Hook 文档](https://antigravity.google/docs/hooks)
+- 后台计时将待推送文案保存在系统临时目录的 `antigravity-bark-notify-pending` 子目录。可以用 `BARK_STATE_DIR` 指向工作区和插件仓库之外的其他目录。发送前会重新读取当前 Bark 配置。
 - 明文模式会把通知内容发给 Bark 服务。加密模式仍会在请求路径使用设备 Key，并随请求传输 IV 和 TTL。对远程 Bark 服务请使用 HTTPS。插件的诊断输出只含状态与原因，配置文件和真实密钥请保存在版本库之外。
 - 摘要、提问和错误可能包含项目或对话信息。`includeReplySummary: false` 会改用用户输入，设置 `enabled: false` 可关闭全部推送。
 

@@ -1,8 +1,8 @@
 {
   "name": "bark-notify",
   "displayName": "Bark Push Notifier",
-  "version": "1.2.0",
-  "description": "Send Bark push notifications on iPhone for Antigravity questions, plan approvals, task completions, and interruptions.",
+  "version": "1.3.0",
+  "description": "Send Bark push notifications on iPhone for Antigravity questions, plan and permission approvals, task completions, and interruptions.",
   "author": {
     "name": "hdac227",
     "url": "https://github.com/hdac227"

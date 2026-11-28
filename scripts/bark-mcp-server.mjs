@@ -5,7 +5,7 @@ import {
   testMessage, validateConfig,
 } from './bark-notify.mjs';
 
-const version = '1.2.0';
+const version = '1.3.0';
 const title = 'Bark Settings';
 const resource = {
   uri: 'ui://bark-notify/settings.html', name: title,

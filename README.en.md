@@ -2,7 +2,7 @@
 
 > **Language / 语言**：[简体中文](README.md) | **English**
 
-Get Bark notifications on your iPhone when Antigravity asks a question, requests feedback on a plan, finishes, or stops early. v1.2.0 adds a **native Antigravity settings UI (MCP App)**, **custom notification icon** (defaulting to the official Antigravity icon URL), and **bilingual English / Simplified Chinese support** (auto-detected or selectable for both the UI and push notifications), along with reply summaries, elapsed time, and optional end-to-end encryption. Requires Node.js 22+ with zero runtime dependencies (Node.js standard library only).
+Get Bark notifications on your iPhone when Antigravity asks a question, requests plan feedback, appears to be waiting for native permission approval, finishes, or stops early. v1.3.0 adds **file permission monitoring** and **opt-in terminal command monitoring**, with controls in the bilingual Antigravity **Bark Settings** panel. The plugin also supports custom icons, reply summaries, elapsed time, and optional end-to-end encryption. Requires Node.js 22+ with zero runtime dependencies.
 
 ## Notification triggers
 
@@ -10,6 +10,8 @@ Get Bark notifications on your iPhone when Antigravity asks a question, requests
 | --- | --- | --- |
 | `PreToolUse` | `ask_question` | First question |
 | `PreToolUse` | `write_file` or `edit_file` with `ArtifactMetadata.RequestFeedback: true` | Plan summary or filename |
+| `PreToolUse` → `PostToolUse` | A write, edit, or read outside the workspace and artifact directories is still pending after the delay | File action and compact path |
+| `PreToolUse` → `PostToolUse` | A terminal command is still pending after the delay, with command monitoring enabled | Command summary or command line |
 | `Stop` | `NO_TOOL_CALL` or `model_stop` | Latest reply summary or last user input, with a note if background tasks are still running |
 | `Stop` | Error, limit, or other interruption | Error or reason |
 | `Stop` | User cancellation | Optional, off by default |
@@ -26,7 +28,7 @@ cd antigravity-bark-notify
 
 3. Run `agy plugin install .` from the repository root, or install the local directory from Antigravity’s Customizations interface. Run `agy plugin list` to verify that `bark-notify` is enabled. Because the single-file UI bundle (`assets/settings-app.html`) is prebuilt and committed, **no `npm install` is required at runtime**. [Antigravity plugin documentation](https://antigravity.google/docs/plugins)
 
-After installing, open the native **Bark Settings** panel inside Antigravity to enter your `deviceKey`, language, icon, and encryption settings—or configure a JSON file manually. Existing v1.0.0 / v1.1.0 configs continue to work without migration.
+After installing, open the native **Bark Settings** panel inside Antigravity to enter your `deviceKey`, language, icon, and encryption settings—or configure a JSON file manually. Existing configurations pick up the new defaults automatically.
 
 ## Native settings UI (MCP App)
 
@@ -52,6 +54,9 @@ The first readable JSON object wins in this order: `BARK_CONFIG_PATH`, `PLUGIN_D
 | `ttl` | `600` seconds | `BARK_TTL` |
 | `timeoutMs` | `4000` ms, capped at `6000` | — |
 | `notifyOnUserCancel` | `false` | — |
+| `notifyOnPermissionWait` | `true` (all writes and edits, plus out-of-workspace and out-of-artifact reads) | — |
+| `notifyOnCommandApproval` | `false` | — |
+| `permissionWaitMs` | `4000` ms, integer from `500` to `30000` | — |
 | `includeReplySummary` | `true` | — |
 | `includeElapsed` | `true` | — |
 | `encryption.enabled` | `false` | Enabled by setting `BARK_ENCRYPT_KEY` |
@@ -60,6 +65,12 @@ The first readable JSON object wins in this order: `BARK_CONFIG_PATH`, `PLUGIN_D
 | `encryption.iv` | empty, random per push | `BARK_ENCRYPT_IV` |
 
 Device and transport environment variables apply when no configuration file is usable. Encryption settings enabled in the file take priority. If the file leaves encryption off, `BARK_ENCRYPT_KEY` still enables encryption with the environment settings. Loopback addresses always connect directly.
+
+### Permission approval monitoring
+
+In **Bark Settings → Notification Content**, use **File permission approval monitor**, **Command approval monitor**, and **Approval wait delay (ms)**. `PreToolUse` starts a detached timer. `PostToolUse` cancels the matching tool's timer, and `Stop` clears the conversation's pending timers. Writes and edits inside the workspace are also monitored because protected files can prompt there. Plan feedback requests send their usual immediate notification and skip the timer.
+
+An alert means the tool stayed pending past the delay. Long-running commands can occasionally trigger false alerts. When a command supplies a positive `WaitMsBeforeAsync`, its delay is the greater of the configured delay and `WaitMsBeforeAsync + 2500` ms capped at `15000` ms.
 
 ### Notification icon notes
 
@@ -93,7 +104,9 @@ npm run build:ui
 
 ## Hook boundaries & security
 
-`Stop` reads up to 128 KiB from the end of the transcript. The elapsed time uses the most recent valid user-input timestamp and appears in the project line when it is between zero and 24 hours. Hook stdout preserves `{"decision":"allow"}` for tools and `{}` for `Stop` even when sending fails. Native terminal approval dialogs are outside these hooks. [Antigravity Hook documentation](https://antigravity.google/docs/hooks)
+`Stop` reads up to 128 KiB from the end of the transcript. The elapsed time uses the most recent valid user-input timestamp and appears in the project line when it is between zero and 24 hours. `PreToolUse` returns `{"decision":"allow"}`. `PostToolUse` and `Stop` return `{}`. [Antigravity Hook documentation](https://antigravity.google/docs/hooks)
+
+The watchdog stores notification text in `antigravity-bark-notify-pending` under the system temp directory. `BARK_STATE_DIR` can point to another directory outside the workspace or plugin checkout. The watchdog reloads the current Bark configuration before sending.
 
 Use HTTPS for remote Bark servers. The device Key is carried in the request path, and the IV and TTL are visible in encrypted requests. Keep credential files outside the repository. Notification content can include conversation data. Turning off reply summaries uses the last user input instead, and `enabled: false` disables all pushes.
 

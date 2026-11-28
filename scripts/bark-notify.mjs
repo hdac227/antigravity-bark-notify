@@ -1,10 +1,13 @@
-import { createCipheriv, randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
-import { dirname, resolve, win32 } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, posix, resolve, win32 } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { connect as tlsConnect } from 'node:tls';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -23,6 +26,9 @@ export const defaults = {
   icon: DEFAULT_ICON,
   ttl: 600,
   notifyOnUserCancel: false,
+  notifyOnPermissionWait: true,
+  notifyOnCommandApproval: false,
+  permissionWaitMs: 4000,
   includeReplySummary: true,
   includeElapsed: true,
   timeoutMs: 4000,
@@ -32,6 +38,8 @@ const messages = {
   zh: {
     needInput: 'Antigravity 需要输入',
     planApproval: 'Antigravity 等待审批方案',
+    permissionApproval: 'Antigravity 等待权限审批',
+    permissionActions: { write_file: '写入文件', edit_file: '编辑文件', read_file: '读取文件', run_command: '执行命令' },
     canceled: 'Antigravity 任务已取消',
     completed: 'Antigravity 任务完成',
     bgRunning: '\n仍有后台任务运行中',
@@ -45,6 +53,7 @@ const messages = {
       switches: {
         enabled: '总开关', notifyOnUserCancel: '用户取消通知',
         includeReplySummary: '回复摘要', includeElapsed: '本轮耗时',
+        notifyOnPermissionWait: '文件权限审批监听', notifyOnCommandApproval: '终端命令审批监听',
       },
       mustBeBool: label => `${label}必须为布尔值。`,
       strings: {
@@ -58,6 +67,7 @@ const messages = {
       invalidIcon: '图标地址必须为不带凭据的 HTTP 或 HTTPS URL，也可留空。',
       invalidTtl: 'TTL 必须为非负整数（秒）。',
       invalidTimeout: '超时必须为 1 至 6000 的整数（毫秒）。',
+      invalidPermissionWait: '审批判定延迟必须为 500 至 30000 的整数（毫秒）。',
       encryptionObject: '加密设置必须是 JSON 对象。',
       encryptionSwitch: '加密开关必须为布尔值。',
       invalidAlgo: '请选择受支持的 AES-CBC 或 AES-GCM 算法。',
@@ -69,6 +79,8 @@ const messages = {
   en: {
     needInput: 'Antigravity Needs Input',
     planApproval: 'Antigravity Plan Approval',
+    permissionApproval: 'Antigravity Permission Approval',
+    permissionActions: { write_file: 'Write file', edit_file: 'Edit file', read_file: 'Read file', run_command: 'Run command' },
     canceled: 'Antigravity Task Canceled',
     completed: 'Antigravity Task Completed',
     bgRunning: '\nBackground tasks still running',
@@ -82,6 +94,7 @@ const messages = {
       switches: {
         enabled: 'Notifications toggle', notifyOnUserCancel: 'User cancellation notifications',
         includeReplySummary: 'Reply summary', includeElapsed: 'Turn elapsed time',
+        notifyOnPermissionWait: 'File permission approval monitor', notifyOnCommandApproval: 'Command approval monitor',
       },
       mustBeBool: label => `${label} must be a boolean.`,
       strings: {
@@ -95,6 +108,7 @@ const messages = {
       invalidIcon: 'Icon URL must be an HTTP or HTTPS URL without credentials, or empty.',
       invalidTtl: 'TTL must be a non-negative integer (seconds).',
       invalidTimeout: 'Timeout must be an integer between 1 and 6000 (ms).',
+      invalidPermissionWait: 'Approval wait delay must be an integer between 500 and 30000 (ms).',
       encryptionObject: 'Encryption settings must be a JSON object.',
       encryptionSwitch: 'Encryption toggle must be a boolean.',
       invalidAlgo: 'Select a supported AES-CBC or AES-GCM algorithm.',
@@ -189,6 +203,10 @@ function publicHttpUrl(value) {
   return url && !url.username && !url.password ? url : null;
 }
 
+function validPermissionWait(value) {
+  return Number.isSafeInteger(value) && value >= 500 && value <= 30000;
+}
+
 export function validateConfig(nextConfig, { allowInvalidIcon = false, locale } = {}) {
   const err = messages[resolveLanguage(isObject(nextConfig) ? nextConfig.language : undefined, locale)].errors;
   if (!isObject(nextConfig)) return { error: err.configObject };
@@ -219,6 +237,7 @@ export function validateConfig(nextConfig, { allowInvalidIcon = false, locale } 
   if (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 6000) {
     return { error: err.invalidTimeout };
   }
+  if (!validPermissionWait(config.permissionWaitMs)) return { error: err.invalidPermissionWait };
 
   const encryption = { ...encryptionDefaults };
   const supplied = nextConfig.encryption;
@@ -260,6 +279,14 @@ export async function saveConfig(nextConfig, { locale } = {}) {
 
 function fileName(path) {
   return typeof path === 'string' ? win32.basename(path) : '';
+}
+
+function targetPath(args) {
+  return args?.Path ?? args?.TargetFile ?? args?.file_path ?? args?.filePath ?? args?.path;
+}
+
+function projectName(event) {
+  return clip(fileName(event.workspacePaths?.[0]) || fileName(event.cwd) || 'Antigravity', 64);
 }
 
 function clip(text, limit) {
@@ -350,7 +377,7 @@ export async function readTurn(path, includeReplySummary, includeElapsed) {
 
 export async function notification(eventName, event, config) {
   const t = messages[resolveLanguage(config?.language)];
-  let project = clip(fileName(event.workspacePaths?.[0]) || fileName(event.cwd) || 'Antigravity', 64);
+  let project = projectName(event);
   const push = (title, detail, level = 'timeSensitive') => ({
     title,
     body: detail ? `${project}\n${detail}` : project,
@@ -365,7 +392,7 @@ export async function notification(eventName, event, config) {
     const metadata = args?.ArtifactMetadata ?? args?.artifactMetadata;
     const requestFeedback = metadata?.RequestFeedback ?? metadata?.requestFeedback;
     if ((name === 'write_file' || name === 'edit_file') && requestFeedback === true) {
-      const detail = summary(metadata?.Summary ?? metadata?.summary) || fileName(args?.Path ?? args?.TargetFile ?? args?.file_path ?? args?.filePath ?? args?.path);
+      const detail = summary(metadata?.Summary ?? metadata?.summary) || fileName(targetPath(args));
       return push(t.planApproval, detail);
     }
     return;
@@ -585,21 +612,133 @@ export async function send(config, { title, body, level }) {
   }
 }
 
-function recoverEventName(input) {
+const stateDir = resolve(process.env.BARK_STATE_DIR || join(tmpdir(), 'antigravity-bark-notify-pending'));
+const staleAgeMs = 10 * 60_000;
+const hashPrefix = value => createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
+
+function conversationPrefix(event) {
+  return `conv-${hashPrefix(event.conversationId || 'default')}-`;
+}
+
+function pendingPath(event) {
+  const id = event.toolCall?.id || `${event.stepIdx ?? '0'}-${event.toolCall?.name}`;
+  return join(stateDir, `${conversationPrefix(event)}tool-${hashPrefix(id)}.json`);
+}
+
+function pathIsInside(target, directory, cwd) {
+  if (typeof directory !== 'string' || !directory.trim()) return false;
+  const windows = process.platform === 'win32'
+    || [target, directory, cwd].some(path => /^[a-z]:|^[\\/]{2}/i.test(path));
+  const paths = windows ? win32 : posix;
+  const absolute = path => paths.resolve(cwd.replaceAll('\\', '/'), path.replaceAll('\\', '/'));
+  const relative = paths.relative(absolute(directory), absolute(target));
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative);
+}
+
+function permissionEnabled(config, kind) {
+  return config.enabled !== false && (kind === 'command'
+    ? config.notifyOnCommandApproval === true : config.notifyOnPermissionWait !== false);
+}
+
+async function armPermissionWait(event, config) {
+  const { name, args } = event.toolCall ?? {};
+  const t = messages[resolveLanguage(config.language)];
+  if (!Object.hasOwn(t.permissionActions, name)) return;
+  const kind = name === 'run_command' ? 'command' : 'file';
+  if (!permissionEnabled(config, kind)) return;
+
+  let detail;
+  let delayMs = validPermissionWait(config.permissionWaitMs) ? config.permissionWaitMs : defaults.permissionWaitMs;
+  if (kind === 'command') {
+    detail = summary(args?.toolSummary || args?.CommandLine);
+    if (!detail) return;
+    const asyncWait = Number(args?.WaitMsBeforeAsync);
+    if (asyncWait > 0) delayMs = Math.max(delayMs, Math.min(asyncWait + 2500, 15000));
+  } else {
+    const target = targetPath(args);
+    if (typeof target !== 'string' || !target.trim()) return;
+    if (name === 'read_file') {
+      const workspaces = Array.isArray(event.workspacePaths) ? event.workspacePaths : [];
+      const cwd = typeof event.cwd === 'string' ? event.cwd : '';
+      if ([...workspaces, event.artifactDirectoryPath].some(dir => pathIsInside(target, dir, cwd))) return;
+    }
+    const { dir, root, base } = win32.parse(win32.normalize(target));
+    detail = dir && dir !== root ? `${win32.basename(dir)}/${base}` : base;
+  }
+
+  const marker = {
+    kind, title: t.permissionApproval, body: `${projectName(event)}\n${t.permissionActions[name]} · ${detail}`,
+    level: 'timeSensitive', createdAt: Date.now(),
+  };
+  const markerPath = pendingPath(event);
+  await mkdir(stateDir, { recursive: true, mode: 0o700 });
+  await writeFile(markerPath, JSON.stringify(marker), { flag: 'wx', mode: 0o600 });
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--watch-pending', markerPath, String(delayMs)], {
+    detached: true, stdio: 'ignore', windowsHide: true,
+  });
+  child.once('error', () => { rm(markerPath, { force: true }).catch(() => {}); });
+  child.unref();
+}
+
+async function clearPending(event) {
+  const prefix = conversationPrefix(event);
+  const cutoff = Date.now() - staleAgeMs;
+  const entries = await readdir(stateDir, { withFileTypes: true }).catch(() => []);
+  await Promise.all(entries.map(async entry => {
+    if (entry.isDirectory() || !entry.name.startsWith('conv-')) return;
+    const path = join(stateDir, entry.name);
+    try {
+      if (entry.name.startsWith(prefix)
+        || (/\.json(?:\.firing)?$/.test(entry.name) && (await stat(path)).mtimeMs < cutoff)) {
+        await rm(path, { force: true });
+      }
+    } catch {
+      // A watchdog or another hook may already have removed the file.
+    }
+  }));
+}
+
+async function watchPending(markerPath, delayMs) {
+  try {
+    await wait(Number(delayMs));
+    const firing = `${markerPath}.firing`;
+    await rename(markerPath, firing);
+    let contents;
+    try {
+      contents = await readFile(firing, 'utf8');
+    } finally {
+      await rm(firing);
+    }
+    const message = JSON.parse(contents);
+    const config = await readConfig();
+    if (permissionEnabled(config, message.kind)) {
+      const result = await send(config, message);
+      if (result.reason === 'timeout') process.exit(0);
+    }
+  } catch {
+    // Cancellation and notification failures are silent.
+  }
+}
+
+function recoverEventName(input, isPreToolUse) {
   // Skip quoted text and nested values when looking for intact top-level event fields.
   if (!/^\s*\{/.test(input)) return;
   let depth = 0;
   let name;
   let hasStopReason = false;
-  const tokens = /"(hookEventName|terminationReason)"\s*:\s*("(?:\\[\s\S]|[^"\\])*")|"(?:\\[\s\S]|[^"\\])*"|[{}\[\]]/g;
-  for (const [token, field, value] of input.matchAll(tokens)) {
+  let hasToolCall = false;
+  const tokens = /"(hookEventName|terminationReason)"\s*:\s*("(?:\\[\s\S]|[^"\\])*")|("toolCall")\s*:|"(?:\\[\s\S]|[^"\\])*"|[{}\[\]]/g;
+  for (const [token, field, value, toolField] of input.matchAll(tokens)) {
     if (token === '{' || token === '[') depth++;
     else if (token === '}' || token === ']') depth--;
     else if (depth === 1 && field === 'hookEventName') name = value.slice(1, -1);
     else if (depth === 1 && field === 'terminationReason') hasStopReason = true;
+    else if (depth === 1 && toolField) hasToolCall = true;
     if (depth === 0) break;
   }
-  return name ?? (hasStopReason ? 'Stop' : undefined);
+  if (name !== undefined) return name;
+  if (hasStopReason) return 'Stop';
+  if (hasToolCall) return isPreToolUse ? 'PreToolUse' : 'PostToolUse';
 }
 
 function writeResult(output, exitCode, reason) {
@@ -609,6 +748,7 @@ function writeResult(output, exitCode, reason) {
 }
 
 async function runHook() {
+  const isPreToolUse = process.argv[2] === '--pre-tool-use';
   let output = '{"decision":"allow"}';
   let input = '';
   let result;
@@ -621,19 +761,32 @@ async function runHook() {
       event = JSON.parse(input.replace(/^\uFEFF/, ''));
     } catch {
       // A truncated payload may still identify its event. With no marker, fail open for tools.
-      if (recoverEventName(input) === 'Stop') output = '{}';
+      const eventName = recoverEventName(input, isPreToolUse);
+      if (eventName === 'Stop' || eventName === 'PostToolUse') output = '{}';
       return;
     }
 
-    // The documented payload examples identify the hook by its fields without an event name.
-    const eventName = event?.hookEventName ?? (
-      typeof event?.terminationReason === 'string' ? 'Stop' : event?.toolCall ? 'PreToolUse' : undefined
-    );
-    if (eventName === 'Stop') output = '{}';
+    // The host can omit the event name, even when PreToolUse and PostToolUse have identical payloads.
+    let eventName = event?.hookEventName;
+    if (eventName === undefined) {
+      if (typeof event?.terminationReason === 'string') eventName = 'Stop';
+      else if (isPreToolUse || event?.toolCall?.name === 'ask_question') eventName = 'PreToolUse';
+      else if (event?.toolCall) eventName = 'PostToolUse';
+    }
+    if (eventName === 'PostToolUse') {
+      output = '{}';
+      await rm(pendingPath(event), { force: true });
+      return;
+    }
+    if (eventName === 'Stop') {
+      output = '{}';
+      await clearPending(event);
+    }
     if (eventName !== 'PreToolUse' && eventName !== 'Stop') return;
     const config = await readConfig();
     const message = await notification(eventName, event, config);
     if (message) result = await send(config, message);
+    else if (eventName === 'PreToolUse') await armPermissionWait(event, config);
   } catch {
     // Notification failures must not affect the hook response or expose the key.
   } finally {
@@ -662,4 +815,8 @@ function isMainModule() {
   }
 }
 
-if (isMainModule()) await (process.argv.includes('--test') ? runCli() : runHook());
+if (isMainModule()) {
+  if (process.argv[2] === '--watch-pending') await watchPending(...process.argv.slice(3));
+  else if (process.argv.includes('--test')) await runCli();
+  else await runHook();
+}

@@ -2,7 +2,19 @@
   "bark-notify-input": {
     "PreToolUse": [
       {
-        "matcher": "ask_question|write_file|edit_file",
+        "matcher": "ask_question|write_file|edit_file|read_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/bark-notify.mjs --pre-tool-use",
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|read_file|run_command",
         "hooks": [
           {
             "type": "command",

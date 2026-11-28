@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createDecipheriv } from 'node:crypto';
+import { createDecipheriv, createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const deviceKey = 'mock key/+?';
@@ -70,7 +71,8 @@ async function run(input, { env = {}, cli = [] } = {}) {
   }
   const child = spawn(process.execPath, ['./scripts/bark-notify.mjs', ...cli], {
     cwd: root,
-    env: { ...childEnv, BARK_KEY: deviceKey, BARK_SERVER: origin, BARK_LANGUAGE: 'zh', ...env },
+    env: { ...childEnv, BARK_KEY: deviceKey, BARK_SERVER: origin, BARK_LANGUAGE: 'zh',
+      BARK_STATE_DIR: join(root, 'pending'), ...env },
     timeout: 8000,
   });
   let stdout = '';
@@ -227,9 +229,12 @@ test('malformed stdin bypasses the network and preserves any identifiable hook r
   assertHook(await run('not JSON'), allow);
   assertHook(await run('{"hookEventName":"PreToolUse",'), allow);
   assertHook(await run('{"hookEventName":"Stop",'), stop);
+  assertHook(await run('{"hookEventName":"PostToolUse",'), stop);
+  assertHook(await run('{"toolCall":{"name":"write_file",'), stop);
+  assertHook(await run('{"toolCall":{"name":"write_file",', { cli: ['--pre-tool-use'] }), allow);
   assertHook(await run('{"terminationReason":"model_stop",'), stop);
   assertHook(await run('{"toolCall":{"hookEventName":"Stop"},"hookEventName":"PreToolUse",'), allow);
-  assertHook(await run('{"toolCall":{"hookEventName":"Stop"}} invalid'), allow);
+  assertHook(await run('{"toolCall":{"hookEventName":"Stop"}} invalid', { cli: ['--pre-tool-use'] }), allow);
   assert.equal(requests.length, count);
 });
 
@@ -442,6 +447,163 @@ async function configEnv(name, values) {
   await writeFile(path, JSON.stringify({ deviceKey, server: origin, language: 'zh', ...values }));
   return { BARK_CONFIG_PATH: path };
 }
+
+async function waitForPushes(count) {
+  const deadline = Date.now() + 6000;
+  while (requests.length < count && Date.now() < deadline) await wait(25);
+  assert.equal(requests.length, count);
+}
+
+test('file watchdog returns promptly and sends localized write, edit, and external read notifications', async () => {
+  const delay = 1600;
+  const count = requests.length;
+  const zh = await configEnv('permission-zh', { permissionWaitMs: delay });
+  const en = await configEnv('permission-en', { permissionWaitMs: delay, language: 'en' });
+  const cases = [
+    [zh, 'write_file', { Path: 'C:\\workspace\\demo\\config\\mcp_config.json' }, '写入文件 · config/mcp_config.json'],
+    [zh, 'edit_file', { TargetFile: 'C:/workspace/demo/config/settings.json' }, '编辑文件 · config/settings.json'],
+    [zh, 'read_file', { file_path: 'c:/workspace/demo-other/notes.md' }, '读取文件 · demo-other/notes.md'],
+    [en, 'write_file', { filePath: '/etc/settings/config.json' }, 'Write file · settings/config.json'],
+    [en, 'edit_file', { path: 'settings.json' }, 'Edit file · settings.json'],
+    [en, 'read_file', { Path: 'C:/workspace/demo' }, 'Read file · workspace/demo'],
+  ];
+  await Promise.all(cases.map(async ([env, name, args], index) => {
+    const started = performance.now();
+    const event = { ...tool(name, args), stepIdx: index, conversationId: 'bilingual' };
+    assertHook(await run(event, { env }), allow);
+    assert.ok(performance.now() - started < delay, `${name} blocked on its watchdog`);
+  }));
+  assert.equal(requests.length, count);
+  await waitForPushes(count + cases.length);
+  const expected = cases.map(([env, , , detail]) => ({
+    title: env === zh ? 'Antigravity 等待权限审批' : 'Antigravity Permission Approval',
+    body: `demo\n${detail}`, level: 'timeSensitive',
+  }));
+  const actual = requests.slice(count).map(({ body: { title, body, level } }) => ({ title, body, level }));
+  assert.deepEqual(actual.sort((a, b) => a.body.localeCompare(b.body)),
+    expected.sort((a, b) => a.body.localeCompare(b.body)));
+});
+
+test('read watchdog skips workspace and artifact descendants, and file tools require a target and enabled toggle', async () => {
+  const env = { ...await configEnv('permission-skip', { permissionWaitMs: 500 }), BARK_STATE_DIR: join(root, 'skip-state') };
+  const off = { ...env, ...await configEnv('permission-off', { notifyOnPermissionWait: false }) };
+  const disabled = { ...env, ...await configEnv('permission-disabled', { enabled: false, notifyOnCommandApproval: true }) };
+  const count = requests.length;
+  const events = [
+    [env, tool('read_file', { Path: 'c:/WORKSPACE/demo/lib/../config\\mcp.json' })],
+    [env, { ...tool('read_file', { Path: 'C:/brain/run/artifacts/plan.md' }), artifactDirectoryPath: 'C:\\brain\\run\\artifacts' }],
+    [env, { ...tool('read_file', { Path: 'src/file.js' }), cwd: 'C:\\workspace\\demo' }],
+    [env, tool('read_file', { Path: '  ' })],
+    [env, tool('write_file', {})],
+    [env, tool('edit_file', { TargetFile: false })],
+    ...['write_file', 'edit_file', 'read_file'].map(name => [off, tool(name, { Path: '/external/file.md' })]),
+    [disabled, tool('write_file', { Path: '/external/file.md' })],
+    [disabled, tool('run_command', { CommandLine: 'npm test' })],
+  ];
+  for (const [settings, event] of events) assertHook(await run(event, { env: settings }), allow);
+  await assert.rejects(readdir(env.BARK_STATE_DIR), { code: 'ENOENT' });
+  assert.equal(requests.length, count);
+});
+
+test('PostToolUse silently cancels the exact marker and Stop clears remaining conversation markers and prunes stale files', async () => {
+  const delay = 1500;
+  const state = join(root, 'cancel-state');
+  const env = { ...await configEnv('permission-cancel', { permissionWaitMs: delay }), BARK_STATE_DIR: state };
+  const count = requests.length;
+  const first = { ...tool('write_file', { Path: '/external/config/settings.json' }), conversationId: 'cancel', hookEventName: undefined };
+  first.toolCall.id = 'stable-id';
+  const second = { ...tool('edit_file', { Path: '/external/config/settings.json' }), conversationId: 'cancel', stepIdx: 6 };
+  await Promise.all([
+    run(first, { env, cli: ['--pre-tool-use'] }).then(result => assertHook(result, allow)),
+    run(second, { env }).then(result => assertHook(result, allow)),
+  ]);
+
+  const hash = value => createHash('sha256').update(value).digest('hex').slice(0, 16);
+  const filename = `conv-${hash('cancel')}-tool-${hash('stable-id')}.json`;
+  const { createdAt, ...marker } = JSON.parse(await readFile(join(state, filename), 'utf8'));
+  assert.ok(Number.isFinite(createdAt));
+  assert.deepEqual(marker, {
+    kind: 'file', title: 'Antigravity 等待权限审批', body: 'demo\n写入文件 · config/settings.json', level: 'timeSensitive',
+  });
+  // Nameless successful PostToolUse payloads can have the same shape as PreToolUse.
+  assertHook(await run({ ...first, stepIdx: 25 }, { env }), stop);
+  assert.deepEqual(await readdir(state), [`conv-${hash('cancel')}-tool-${hash('6-edit_file')}.json`]);
+
+  const fresh = 'conv-other-tool-fresh.json';
+  const stale = ['conv-other-tool-stale.json', 'conv-other-tool-stale.json.firing'];
+  const old = new Date(Date.now() - 11 * 60_000);
+  for (const name of [fresh, ...stale]) await writeFile(join(state, name), '{}');
+  for (const name of stale) await utimes(join(state, name), old, old);
+  assertHook(await run(stopped('USER_CANCELED', { conversationId: 'cancel' }), { env }), stop);
+  assert.deepEqual(await readdir(state), [fresh]);
+  await wait(delay + 300);
+  assert.equal(requests.length, count);
+});
+
+test('command approval is opt-in, honors the async grace period, and supports PostToolUse cancellation', async () => {
+  const env = { ...await configEnv('command-on', { permissionWaitMs: 500, notifyOnCommandApproval: true, language: 'en' }),
+    BARK_STATE_DIR: join(root, 'command-state') };
+  const off = { ...env, ...await configEnv('command-off', { permissionWaitMs: 500, notifyOnCommandApproval: false }) };
+  const args = { toolSummary: 'Run\n project tests', CommandLine: 'npm test', WaitMsBeforeAsync: '100' };
+  const count = requests.length;
+  assertHook(await run(tool('run_command', args), { env: off }), allow);
+  assertHook(await run(tool('run_command', args), { env: { BARK_STATE_DIR: env.BARK_STATE_DIR } }), allow);
+  assertHook(await run(tool('run_command', { CommandLine: ' ' }), { env }), allow);
+  await assert.rejects(readdir(env.BARK_STATE_DIR), { code: 'ENOENT' });
+
+  const cancelled = { ...tool('run_command', { ...args, toolSummary: '' }), stepIdx: 1 };
+  const pending = { ...tool('run_command', args), stepIdx: 2 };
+  for (const event of [cancelled, pending]) assertHook(await run(event, { env }), allow);
+  assertHook(await run({ ...cancelled, hookEventName: 'PostToolUse' }, { env }), stop);
+  assert.equal((await readdir(env.BARK_STATE_DIR)).length, 1);
+  await wait(700);
+  assert.equal(requests.length, count);
+  await waitForPushes(count + 1);
+  const { title, body, level } = requests.at(-1).body;
+  assert.deepEqual({ title, body, level }, {
+    title: 'Antigravity Permission Approval', body: 'demo\nRun command · Run project tests', level: 'timeSensitive',
+  });
+});
+
+test('plan feedback never arms a watchdog, and pending watchdogs re-read config before sending', async () => {
+  const delay = 1300;
+  const env = { ...await configEnv('permission-refresh', { permissionWaitMs: delay, notifyOnCommandApproval: true }),
+    BARK_STATE_DIR: join(root, 'refresh-state') };
+  const count = requests.length;
+  const args = { Path: '/external/plan.md', ArtifactMetadata: { RequestFeedback: true } };
+  for (const name of ['write_file', 'edit_file']) assertHook(await run(tool(name, args), { env }), allow);
+  await assert.rejects(readdir(env.BARK_STATE_DIR), { code: 'ENOENT' });
+  assert.deepEqual(requests.slice(count).map(({ body }) => body.title), Array(2).fill('Antigravity 等待审批方案'));
+
+  const file = { ...tool('read_file', { Path: '/external/file.md' }), workspacePaths: [] };
+  const command = tool('run_command', { CommandLine: 'npm test' });
+  for (const event of [file, command]) assertHook(await run(event, { env }), allow);
+  assert.equal((await readdir(env.BARK_STATE_DIR)).length, 2);
+  await configEnv('permission-refresh', { notifyOnPermissionWait: false, notifyOnCommandApproval: false });
+  await wait(delay + 400);
+  assert.deepEqual(await readdir(env.BARK_STATE_DIR), []);
+  assert.equal(requests.length, count + 2);
+});
+
+test('permission settings validate in both languages and older configs receive defaults', async () => {
+  const { validateConfig } = await import('../scripts/bark-notify.mjs');
+  const cases = [
+    ['notifyOnPermissionWait', ['true', null, 1], /文件权限审批监听必须为布尔值/, /File permission approval monitor must be a boolean/],
+    ['notifyOnCommandApproval', ['false', null, 0], /终端命令审批监听必须为布尔值/, /Command approval monitor must be a boolean/],
+    ['permissionWaitMs', [499, 30001, 500.5, '4000', null], /审批判定延迟必须为 500 至 30000 的整数/, /Approval wait delay must be an integer between 500 and 30000/],
+  ];
+  for (const [field, values, zh, en] of cases) {
+    for (const value of values) {
+      assert.match(validateConfig({ language: 'zh', [field]: value }).error, zh);
+      assert.match(validateConfig({ language: 'en', [field]: value }).error, en);
+    }
+  }
+  const { config } = validateConfig({ language: 'en' });
+  assert.equal(config.notifyOnPermissionWait, true);
+  assert.equal(config.notifyOnCommandApproval, false);
+  assert.equal(config.permissionWaitMs, 4000);
+  for (const delay of [500, 501, 30000]) assert.equal(validateConfig({ permissionWaitMs: delay }).config.permissionWaitMs, delay);
+});
 
 test('Stop reads the last 128 KiB of a large transcript and cleans the latest reply', async () => {
   const path = join(root, 'large.jsonl');

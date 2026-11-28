@@ -1,6 +1,6 @@
 {
   "name": "bark-notify",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Bark push notification plugin for Google Antigravity with native MCP App settings UI, notification icon, end-to-end encryption, and EN/ZH support.",
   "type": "module",
   "license": "MIT",
