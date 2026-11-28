@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bark-notify": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/scripts/bark-mcp-server.mjs"]
+    }
+  }
+}

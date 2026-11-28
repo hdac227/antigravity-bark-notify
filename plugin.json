@@ -1,0 +1,20 @@
+{
+  "name": "bark-notify",
+  "displayName": "Bark Push Notifier",
+  "version": "1.2.0",
+  "description": "Send Bark push notifications on iPhone for Antigravity questions, plan approvals, task completions, and interruptions.",
+  "author": {
+    "name": "hdac227",
+    "url": "https://github.com/hdac227"
+  },
+  "homepage": "https://github.com/hdac227/antigravity-bark-notify",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hdac227/antigravity-bark-notify.git"
+  },
+  "suggestedPrompts": [
+    "Open Bark notification settings",
+    "打开 Bark 通知设置",
+    "Notify me when a plan needs approval"
+  ]
+}

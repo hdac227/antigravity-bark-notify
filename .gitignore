@@ -1,0 +1,8 @@
+config.local.json
+*.local.json
+.env
+.env.*
+.bark-notify-test-*
+node_modules/
+.DS_Store
+Thumbs.db

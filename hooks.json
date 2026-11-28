@@ -1,0 +1,23 @@
+{
+  "bark-notify-input": {
+    "PreToolUse": [
+      {
+        "matcher": "ask_question|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/bark-notify.mjs",
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/bark-notify.mjs",
+        "timeout": 8
+      }
+    ]
+  }
+}

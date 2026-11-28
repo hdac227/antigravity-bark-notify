@@ -1,0 +1,36 @@
+{
+  "name": "bark-notify",
+  "version": "1.2.0",
+  "description": "Bark push notification plugin for Google Antigravity with native MCP App settings UI, notification icon, end-to-end encryption, and EN/ZH support.",
+  "type": "module",
+  "license": "MIT",
+  "author": "hdac227 <74783589+hdac227@users.noreply.github.com>",
+  "homepage": "https://github.com/hdac227/antigravity-bark-notify#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hdac227/antigravity-bark-notify.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hdac227/antigravity-bark-notify/issues"
+  },
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "bark",
+    "ios",
+    "push-notifications",
+    "mcp-app"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:ui": "node ./scripts/build-ui.mjs",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:push": "node ./scripts/bark-notify.mjs --test"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "esbuild": "^0.28.2"
+  }
+}

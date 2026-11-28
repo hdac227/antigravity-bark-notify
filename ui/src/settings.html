@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bark Notification Settings</title>
+  <!-- APP_CSS -->
+</head>
+<body>
+  <main>
+    <form id="settings" autocomplete="off">
+      <fieldset id="controls" disabled>
+        <header class="page-header">
+          <div class="header-row">
+            <div class="heading"><h1 data-i18n="title">Bark Notification Settings</h1><span id="version" class="version"></span></div>
+            <label class="switch"><span data-i18n="enableNotifications">Enable notifications</span><input name="enabled" type="checkbox" role="switch"></label>
+          </div>
+          <p id="config-location" class="location"></p>
+        </header>
+
+        <div class="cards">
+          <div class="column">
+            <section class="card" aria-labelledby="basic-title">
+              <h2 id="basic-title" data-i18n="basicTitle">Basic Settings</h2>
+              <label class="field"><span data-i18n="language">Language</span>
+                <select name="language">
+                  <option value="auto" data-i18n="langAuto">Auto (Follow system)</option>
+                  <option value="zh">简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+              <label class="field"><span data-i18n="server">Bark Server URL</span><input name="server" type="text" inputmode="url" required spellcheck="false" placeholder="https://api.day.app"></label>
+              <div class="field">
+                <label for="device-key" data-i18n="deviceKey">Device Key</label>
+                <div class="input-actions">
+                  <input id="device-key" name="deviceKey" type="password" spellcheck="false" autocomplete="off">
+                  <button type="button" data-reveal="device-key" data-reveal-key="deviceKey" aria-label="Show Device Key" aria-pressed="false">Show</button>
+                </div>
+              </div>
+              <label class="field"><span data-i18n="group">Notification Group</span><input name="group" type="text" placeholder="Antigravity"></label>
+              <div class="field-pair">
+                <label class="field"><span data-i18n="ttl">TTL (seconds)</span><input name="ttl" type="number" min="0" step="1" required></label>
+                <label class="field"><span data-i18n="timeoutMs">Timeout (ms)</span><input name="timeoutMs" type="number" min="1" max="6000" step="1" required></label>
+              </div>
+              <label class="field"><span data-i18n="proxy">HTTP Proxy</span><input name="proxy" type="text" inputmode="url" spellcheck="false" data-i18n-placeholder="proxyPlaceholder" placeholder="Leave empty for direct"></label>
+            </section>
+
+            <section class="card" aria-labelledby="icon-title">
+              <h2 id="icon-title" data-i18n="iconTitle">Notification Icon</h2>
+              <label class="field"><span data-i18n="iconUrl">Icon URL</span><input name="icon" type="text" inputmode="url" spellcheck="false" data-i18n-placeholder="iconPlaceholder" placeholder="Leave empty to disable icon"></label>
+              <div class="preview">
+                <div class="preview-frame">
+                  <img id="preview-image" alt="Notification icon preview" hidden>
+                  <span id="preview-placeholder" aria-hidden="true">—</span>
+                </div>
+                <div>
+                  <p id="preview-status" class="hint" role="status"></p>
+                  <div class="buttons">
+                    <button id="official-icon" type="button" data-i18n="officialIcon">Official Icon</button>
+                    <button id="refresh-icon" type="button" data-i18n="refreshIcon">Refresh</button>
+                    <button id="clear-icon" type="button" data-i18n="clear">Clear</button>
+                  </div>
+                </div>
+              </div>
+              <p class="hint" data-i18n="iconHint">Your iPhone downloads the icon directly (without your desktop proxy). If unreachable, use a self-hosted HTTPS PNG/JPG URL or clear it.</p>
+            </section>
+          </div>
+
+          <div class="column">
+            <section class="card" aria-labelledby="content-title">
+              <h2 id="content-title" data-i18n="contentTitle">Notification Content</h2>
+              <label class="switch"><span data-i18n="replySummary">Reply summary</span><input name="includeReplySummary" type="checkbox" role="switch"></label>
+              <label class="switch"><span data-i18n="elapsedTime">Turn elapsed time</span><input name="includeElapsed" type="checkbox" role="switch"></label>
+              <label class="switch"><span data-i18n="notifyCancel">Notify on user cancel</span><input name="notifyOnUserCancel" type="checkbox" role="switch"></label>
+            </section>
+
+            <section class="card" aria-labelledby="encryption-title">
+              <h2 id="encryption-title" data-i18n="encryptionTitle">End-to-End Encryption</h2>
+              <label class="switch"><span data-i18n="enableEncryption">Enable encryption</span><input name="encryptionEnabled" type="checkbox" role="switch"></label>
+              <p id="encryption-source" class="hint" data-i18n="encryptionEnvHint" hidden>Currently enabled via BARK_ENCRYPT_KEY. Unset that variable to disable encryption.</p>
+              <label class="field"><span data-i18n="algorithm">Algorithm</span>
+                <select name="algorithm">
+                  <option value="aes-128-cbc">AES-128-CBC</option>
+                  <option value="aes-192-cbc">AES-192-CBC</option>
+                  <option value="aes-256-cbc">AES-256-CBC</option>
+                  <option value="aes-128-gcm">AES-128-GCM</option>
+                  <option value="aes-192-gcm">AES-192-GCM</option>
+                  <option value="aes-256-gcm">AES-256-GCM</option>
+                </select>
+              </label>
+              <div class="field">
+                <label for="encryption-key" data-i18n="encryptionKey">Encryption Key</label>
+                <div class="input-actions">
+                  <input id="encryption-key" name="encryptionKey" type="password" spellcheck="false" autocomplete="off" aria-describedby="key-hint">
+                  <button type="button" data-reveal="encryption-key" data-reveal-key="encryptionKey" aria-label="Show Encryption Key" aria-pressed="false">Show</button>
+                </div>
+                <p id="key-hint" class="hint" role="status"></p>
+                <div class="buttons">
+                  <button id="generate-key" type="button" data-i18n="generateKey">Generate</button>
+                  <button id="copy-key" type="button" data-i18n="copy">Copy</button>
+                </div>
+              </div>
+              <label class="field"><span data-i18n="iv">IV</span><input name="iv" type="text" spellcheck="false" data-i18n-placeholder="ivPlaceholder" placeholder="Auto-generated per push if empty" aria-describedby="iv-hint"></label>
+              <p id="iv-hint" class="hint"></p>
+            </section>
+          </div>
+        </div>
+
+        <footer class="action-bar">
+          <p id="status" class="status" role="status">Connecting to Antigravity…</p>
+          <div class="buttons">
+            <button id="test-push" type="button" data-i18n="testPush">Send Test Push</button>
+            <button class="primary" type="submit" data-i18n="saveConfig">Save Settings</button>
+          </div>
+        </footer>
+      </fieldset>
+    </form>
+  </main>
+  <!-- APP_JS -->
+</body>
+</html>

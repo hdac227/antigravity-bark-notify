@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "language": "auto",
+  "server": "https://api.day.app",
+  "proxy": "",
+  "deviceKey": "REPLACE_WITH_YOUR_BARK_KEY",
+  "group": "Antigravity",
+  "icon": "https://antigravity.google/apple-touch-icon.png",
+  "ttl": 600,
+  "notifyOnUserCancel": false,
+  "includeReplySummary": true,
+  "includeElapsed": true,
+  "timeoutMs": 4000,
+  "encryption": {
+    "enabled": false,
+    "algorithm": "aes-256-cbc",
+    "key": "",
+    "iv": ""
+  }
+}
